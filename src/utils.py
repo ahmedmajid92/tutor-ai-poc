@@ -24,6 +24,22 @@ def normalize_whitespace(text: str) -> str:
     return "\n".join(line.rstrip() for line in text.replace("\r\n", "\n").replace("\r", "\n").split("\n")).strip()
 
 
+def get_cached_extraction(cache_dir: Path, image_bytes: bytes) -> str | None:
+    """Return cached markdown extraction for image, or None if not cached."""
+    key = sha1_bytes(image_bytes)
+    cache_file = cache_dir / f"{key}.md"
+    if cache_file.exists():
+        return cache_file.read_text(encoding="utf-8")
+    return None
+
+
+def save_cached_extraction(cache_dir: Path, image_bytes: bytes, markdown: str) -> None:
+    """Persist extracted markdown to disk cache keyed by SHA1."""
+    key = sha1_bytes(image_bytes)
+    cache_file = cache_dir / f"{key}.md"
+    cache_file.write_text(markdown, encoding="utf-8")
+
+
 def chunk_text(text: str, max_chars: int = 1400, overlap: int = 200) -> list[str]:
     """Simple character-based chunker with overlap. Works OK for Arabic text in a POC."""
     text = text.strip()

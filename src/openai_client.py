@@ -72,6 +72,51 @@ class OpenAIClients:
         resp = self.client.responses.create(**params)
         return resp.output_text or ""
 
+    def vision_chat(
+        self,
+        messages: list[dict[str, Any]],
+        image_data_urls: list[str],
+        *,
+        model: str | None = None,
+        detail: str | None = None,
+        temperature: float = 0.2,
+        max_output_tokens: int | None = 1400,
+    ) -> str:
+        """Chat with a vision model, attaching images to the final user message.
+
+        The last message in ``messages`` must have role='user'. Its text content
+        is combined with input_image parts for each provided data URL.
+        """
+        model = model or self.settings.effective_vision_model
+        detail = detail or self.settings.ocr_image_detail
+
+        # Build messages, converting last user message to multipart with images
+        built_messages: list[dict[str, Any]] = []
+        for i, m in enumerate(messages):
+            if i == len(messages) - 1 and m.get("role") == "user":
+                content_parts: list[dict[str, Any]] = [
+                    {"type": "input_text", "text": m["content"]}
+                ]
+                for url in image_data_urls:
+                    content_parts.append(
+                        {"type": "input_image", "image_url": url, "detail": detail}
+                    )
+                built_messages.append({"role": "user", "content": content_parts})
+            else:
+                built_messages.append(m)
+
+        params: dict[str, Any] = {
+            "model": model,
+            "input": built_messages,
+        }
+        if not _is_reasoning_model(model):
+            params["temperature"] = temperature
+            if max_output_tokens is not None:
+                params["max_output_tokens"] = max_output_tokens
+
+        resp = self.client.responses.create(**params)
+        return resp.output_text or ""
+
     def embed(self, texts: list[str], *, model: str | None = None) -> list[list[float]]:
         model = model or self.settings.embed_model
         # The embeddings API accepts a list of strings as input.

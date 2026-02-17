@@ -36,6 +36,13 @@ def _env_int(name: str, default: int) -> int:
         raise RuntimeError(f"Env var {name} must be int, got: {v}") from e
 
 
+def _env_bool(name: str, default: bool) -> bool:
+    v = os.getenv(name)
+    if v is None:
+        return default
+    return v.lower() in ("true", "1", "yes")
+
+
 @dataclass(frozen=True)
 class Settings:
     # API
@@ -45,6 +52,7 @@ class Settings:
     ocr_model: str = _env("OCR_MODEL", "gpt-5.2")
     chat_model: str = _env("CHAT_MODEL", "o3-mini")
     embed_model: str = _env("EMBED_MODEL", "text-embedding-3-small")
+    vision_chat_model: str = _env("VISION_CHAT_MODEL", "")
 
     # OCR
     ocr_image_detail: str = _env("OCR_IMAGE_DETAIL", "high")  # low|high|auto
@@ -60,11 +68,24 @@ class Settings:
     raw_pdf_path: Path = Path(_env("RAW_PDF_PATH", "data/raw/biology_6_sci.pdf"))
     processed_dir: Path = Path(_env("PROCESSED_DIR", "data/processed/biology_6_sci"))
 
+    # Features
+    enable_charts: bool = _env_bool("ENABLE_CHARTS", True)
+    image_cache_dir: Path = Path(
+        _env("IMAGE_CACHE_DIR",
+             str(Path(_env("PROCESSED_DIR", "data/processed/biology_6_sci")) / "image_cache"))
+    )
+
+    @property
+    def effective_vision_model(self) -> str:
+        """Return vision_chat_model if set, else fall back to ocr_model."""
+        return self.vision_chat_model if self.vision_chat_model else self.ocr_model
+
     def ensure_dirs(self) -> None:
         self.chroma_dir.mkdir(parents=True, exist_ok=True)
         self.processed_dir.mkdir(parents=True, exist_ok=True)
         (self.processed_dir / "pages").mkdir(parents=True, exist_ok=True)
         (self.processed_dir / "ocr_md").mkdir(parents=True, exist_ok=True)
+        self.image_cache_dir.mkdir(parents=True, exist_ok=True)
 
 
 settings = Settings()
