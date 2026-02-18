@@ -1,0 +1,34 @@
+{
+  "biology": {
+    "key": "biology",
+    "display_name_ar": "الاحياء",
+    "display_name_en": "Biology",
+    "grade_ar": "السادس العلمي",
+    "raw_pdf": "data/raw/biology_6_sci.pdf",
+    "processed_dir": "data/processed/biology_6_sci",
+    "chroma_dir": "data/index/chroma_bio6sci",
+    "bm25_index_path": "data/index/bm25_bio6sci.json",
+    "collection_name": "biology_6_sci",
+    "ocr_dpi_scale": 2.0,
+    "book_title_ar": "كتاب الاحياء — الصف السادس العلمي",
+    "source_tag": "biology_6_sci_textbook",
+    "ocr_prompt_key": "OCR_BIOLOGY",
+    "tutor_prompt_key": "TUTOR_BIOLOGY"
+  },
+  "physics": {
+    "key": "physics",
+    "display_name_ar": "الفيزياء",
+    "display_name_en": "Physics",
+    "grade_ar": "السادس العلمي",
+    "raw_pdf": "data/raw/physics_6_sci.pdf",
+    "processed_dir": "data/processed/physics_6_sci",
+    "chroma_dir": "data/index/chroma_phy6sci",
+    "bm25_index_path": "data/index/bm25_phy6sci.json",
+    "collection_name": "physics_6_sci",
+    "ocr_dpi_scale": 3.0,
+    "book_title_ar": "كتاب الفيزياء — الصف السادس العلمي",
+    "source_tag": "physics_6_sci_textbook",
+    "ocr_prompt_key": "OCR_PHYSICS",
+    "tutor_prompt_key": "TUTOR_PHYSICS"
+  }
+}

@@ -8,9 +8,9 @@ from typing import Iterator, Optional
 import fitz  # PyMuPDF
 from tqdm import tqdm
 
-from .config import Settings
+from .config import SubjectConfig
 from .openai_client import OpenAIClients
-from .prompts import OCR_PROMPT_AR
+from .prompts import get_prompt
 from .utils import ensure_dir, normalize_whitespace, sha1_bytes
 
 
@@ -34,7 +34,7 @@ def render_pdf_pages(pdf_path: Path, *, dpi_scale: float = 2.0) -> Iterator[tupl
 
 
 def ocr_pdf_to_markdown(
-    settings: Settings,
+    subject: SubjectConfig,
     clients: OpenAIClients,
     pdf_path: Path,
     *,
@@ -43,13 +43,14 @@ def ocr_pdf_to_markdown(
     force: bool = False,
 ) -> list[OCRResult]:
     """OCR a scanned PDF and write per-page markdown + page images."""
-    settings.ensure_dirs()
+    subject.ensure_dirs()
 
-    processed_dir = settings.processed_dir
-    pages_dir = processed_dir / "pages"
-    md_dir = processed_dir / "ocr_md"
+    pages_dir = subject.pages_dir
+    md_dir = subject.ocr_md_dir
     ensure_dir(pages_dir)
     ensure_dir(md_dir)
+
+    ocr_prompt = get_prompt(subject.ocr_prompt_key)
 
     # Render once to know page count if end_page is None
     doc = fitz.open(pdf_path)
@@ -61,7 +62,7 @@ def ocr_pdf_to_markdown(
 
     results: list[OCRResult] = []
     for page_number, png_bytes in tqdm(
-        render_pdf_pages(pdf_path, dpi_scale=settings.ocr_dpi_scale),
+        render_pdf_pages(pdf_path, dpi_scale=subject.ocr_dpi_scale),
         total=total_pages,
         desc="Rendering + OCR",
     ):
@@ -82,7 +83,7 @@ def ocr_pdf_to_markdown(
             continue
 
         # Call OCR model
-        md = clients.ocr_image_to_markdown(png_bytes, OCR_PROMPT_AR)
+        md = clients.ocr_image_to_markdown(png_bytes, ocr_prompt)
         md = normalize_whitespace(md)
 
         # Light guard: if model returned empty, write placeholder to avoid infinite retries
@@ -94,7 +95,7 @@ def ocr_pdf_to_markdown(
 
     # Build combined book.md
     combined = []
-    combined.append(f"# كتاب الاحياء — الصف السادس العلمي (مخرجات OCR)\n")
+    combined.append(f"# {subject.book_title_ar} (مخرجات OCR)\n")
     combined.append(f"> المصدر: {pdf_path.name}\n")
     combined.append("\n---\n")
     for r in sorted(results, key=lambda x: x.page_number):
@@ -104,7 +105,7 @@ def ocr_pdf_to_markdown(
         combined.append(r.markdown)
         combined.append("\n\n---\n")
 
-    (processed_dir / "book.md").write_text("\n".join(combined), encoding="utf-8")
+    (subject.processed_dir / "book.md").write_text("\n".join(combined), encoding="utf-8")
 
     # Manifest
     manifest = {
@@ -120,6 +121,6 @@ def ocr_pdf_to_markdown(
             for r in results
         ],
     }
-    (processed_dir / "manifest.json").write_text(json.dumps(manifest, ensure_ascii=False, indent=2), encoding="utf-8")
+    (subject.processed_dir / "manifest.json").write_text(json.dumps(manifest, ensure_ascii=False, indent=2), encoding="utf-8")
 
     return results

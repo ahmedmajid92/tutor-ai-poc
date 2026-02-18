@@ -3,12 +3,14 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 from typing import Any
 
-from .config import Settings
+from .config import Settings, SubjectConfig
 from .openai_client import OpenAIClients
-from .prompts import TUTOR_DEVELOPER_PROMPT_AR, USER_IMAGE_PROMPT_AR
+from .prompts import get_prompt, USER_IMAGE_PROMPT_AR
 from .rag_store import RagStore, RagHit
 from .utils import (
     normalize_whitespace,
+    normalize_latex_delimiters,
+    strip_html_tags,
     image_bytes_to_data_url,
     get_cached_extraction,
     save_cached_extraction,
@@ -42,8 +44,9 @@ class TutorAnswer:
 
 
 class TutorAgent:
-    def __init__(self, settings: Settings, clients: OpenAIClients, rag: RagStore):
+    def __init__(self, settings: Settings, subject: SubjectConfig, clients: OpenAIClients, rag: RagStore):
         self.settings = settings
+        self.subject = subject
         self.clients = clients
         self.rag = rag
 
@@ -75,13 +78,13 @@ class TutorAgent:
         image_data_urls: list[str] = []
 
         for img_bytes, _filename in image_list:
-            cached = get_cached_extraction(self.settings.image_cache_dir, img_bytes)
+            cached = get_cached_extraction(self.subject.image_cache_dir, img_bytes)
             if cached is not None:
                 md = cached
             else:
                 md = self.clients.ocr_image_to_markdown(img_bytes, USER_IMAGE_PROMPT_AR)
                 md = normalize_whitespace(md)
-                save_cached_extraction(self.settings.image_cache_dir, img_bytes, md)
+                save_cached_extraction(self.subject.image_cache_dir, img_bytes, md)
             image_markdowns.append(md)
             image_data_urls.append(image_bytes_to_data_url(img_bytes))
 
@@ -111,7 +114,8 @@ class TutorAgent:
 {combined_question}
 """
 
-        messages: list[dict[str, Any]] = [{"role": "developer", "content": TUTOR_DEVELOPER_PROMPT_AR}]
+        tutor_prompt = get_prompt(self.subject.tutor_prompt_key)
+        messages: list[dict[str, Any]] = [{"role": "developer", "content": tutor_prompt}]
 
         # Add short history (last 6 messages)
         for m in chat_history[-6:]:
@@ -142,7 +146,7 @@ class TutorAgent:
                 max_output_tokens=1400,
             )
 
-        answer_text = normalize_whitespace(answer_text)
+        answer_text = normalize_latex_delimiters(strip_html_tags(normalize_whitespace(answer_text)))
 
         return TutorAnswer(
             text=answer_text,

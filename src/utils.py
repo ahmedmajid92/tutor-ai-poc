@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import base64
 import hashlib
+import re
 from pathlib import Path
 from typing import Iterable
 
@@ -22,6 +23,40 @@ def sha1_bytes(data: bytes) -> str:
 def normalize_whitespace(text: str) -> str:
     # light cleanup for OCR text
     return "\n".join(line.rstrip() for line in text.replace("\r\n", "\n").replace("\r", "\n").split("\n")).strip()
+
+
+def normalize_latex_delimiters(text: str) -> str:
+    """Convert all LaTeX delimiter variants to $...$ and $$...$$.
+
+    Handles:
+      \\(...\\)  →  $...$       (inline)
+      \\[...\\]  →  $$...$$     (display)
+      \\begin{equation}...\\end{equation}  →  $$...$$
+    """
+    # Display math: \[...\]  →  $$...$$
+    text = re.sub(r"\\\[(.*?)\\\]", r"$$\1$$", text, flags=re.DOTALL)
+    # Display math: \begin{equation}...\end{equation}  →  $$...$$
+    text = re.sub(
+        r"\\begin\{equation\}(.*?)\\end\{equation\}",
+        r"$$\1$$",
+        text,
+        flags=re.DOTALL,
+    )
+    # Inline math: \(...\)  →  $...$
+    text = re.sub(r"\\\((.*?)\\\)", r"$\1$", text, flags=re.DOTALL)
+    return text
+
+
+def strip_html_tags(text: str) -> str:
+    """Convert common HTML tags to Markdown equivalents."""
+    text = re.sub(r"<em>(.*?)</em>", r"*\1*", text)
+    text = re.sub(r"<i>(.*?)</i>", r"*\1*", text)
+    text = re.sub(r"<strong>(.*?)</strong>", r"**\1**", text)
+    text = re.sub(r"<b>(.*?)</b>", r"**\1**", text)
+    text = re.sub(r"<code>(.*?)</code>", r"`\1`", text)
+    text = re.sub(r"<br\s*/?>", "\n", text)
+    text = re.sub(r"</?(?:span|div|p)(?:\s[^>]*)?>", "", text)
+    return text
 
 
 def get_cached_extraction(cache_dir: Path, image_bytes: bytes) -> str | None:

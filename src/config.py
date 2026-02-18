@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import json
 import os
 from dataclasses import dataclass
 from pathlib import Path
@@ -43,6 +44,75 @@ def _env_bool(name: str, default: bool) -> bool:
     return v.lower() in ("true", "1", "yes")
 
 
+# ---------------------------------------------------------------------------
+# SubjectConfig — per-subject settings loaded from subjects.json
+# ---------------------------------------------------------------------------
+
+@dataclass(frozen=True)
+class SubjectConfig:
+    key: str
+    display_name_ar: str
+    display_name_en: str
+    grade_ar: str
+    raw_pdf: Path
+    processed_dir: Path
+    chroma_dir: Path
+    bm25_index_path: Path
+    collection_name: str
+    ocr_dpi_scale: float
+    book_title_ar: str
+    source_tag: str
+    ocr_prompt_key: str
+    tutor_prompt_key: str
+
+    @property
+    def pages_dir(self) -> Path:
+        return self.processed_dir / "pages"
+
+    @property
+    def ocr_md_dir(self) -> Path:
+        return self.processed_dir / "ocr_md"
+
+    @property
+    def image_cache_dir(self) -> Path:
+        return self.processed_dir / "image_cache"
+
+    def ensure_dirs(self) -> None:
+        for d in [self.processed_dir, self.pages_dir, self.ocr_md_dir,
+                  self.image_cache_dir, self.chroma_dir]:
+            d.mkdir(parents=True, exist_ok=True)
+
+
+def load_subjects(path: Path) -> dict[str, SubjectConfig]:
+    """Load subject registry from JSON file."""
+    if not path.exists():
+        raise FileNotFoundError(f"Subject config not found: {path}")
+    raw = json.loads(path.read_text(encoding="utf-8"))
+    result: dict[str, SubjectConfig] = {}
+    for key, cfg in raw.items():
+        result[key] = SubjectConfig(
+            key=cfg["key"],
+            display_name_ar=cfg["display_name_ar"],
+            display_name_en=cfg["display_name_en"],
+            grade_ar=cfg["grade_ar"],
+            raw_pdf=Path(cfg["raw_pdf"]),
+            processed_dir=Path(cfg["processed_dir"]),
+            chroma_dir=Path(cfg["chroma_dir"]),
+            bm25_index_path=Path(cfg["bm25_index_path"]),
+            collection_name=cfg["collection_name"],
+            ocr_dpi_scale=cfg.get("ocr_dpi_scale", 2.0),
+            book_title_ar=cfg["book_title_ar"],
+            source_tag=cfg["source_tag"],
+            ocr_prompt_key=cfg["ocr_prompt_key"],
+            tutor_prompt_key=cfg["tutor_prompt_key"],
+        )
+    return result
+
+
+# ---------------------------------------------------------------------------
+# Settings — global settings from .env (API keys, models, feature flags)
+# ---------------------------------------------------------------------------
+
 @dataclass(frozen=True)
 class Settings:
     # API
@@ -56,36 +126,23 @@ class Settings:
 
     # OCR
     ocr_image_detail: str = _env("OCR_IMAGE_DETAIL", "high")  # low|high|auto
-    ocr_dpi_scale: float = _env_float("OCR_DPI_SCALE", 2.0)
 
     # RAG
-    chroma_dir: Path = Path(_env("CHROMA_DIR", "data/index/chroma_bio6sci"))
-    collection_name: str = _env("COLLECTION_NAME", "biology_6_sci")
     top_k: int = _env_int("TOP_K", 6)
     max_context_chars: int = _env_int("MAX_CONTEXT_CHARS", 12000)
+    hybrid_vector_weight: float = _env_float("HYBRID_VECTOR_WEIGHT", 0.6)
 
-    # Paths
-    raw_pdf_path: Path = Path(_env("RAW_PDF_PATH", "data/raw/biology_6_sci.pdf"))
-    processed_dir: Path = Path(_env("PROCESSED_DIR", "data/processed/biology_6_sci"))
+    # Subject registry
+    subjects_json_path: Path = Path(_env("SUBJECTS_JSON", "subjects.json"))
 
     # Features
     enable_charts: bool = _env_bool("ENABLE_CHARTS", True)
-    image_cache_dir: Path = Path(
-        _env("IMAGE_CACHE_DIR",
-             str(Path(_env("PROCESSED_DIR", "data/processed/biology_6_sci")) / "image_cache"))
-    )
 
     @property
     def effective_vision_model(self) -> str:
         """Return vision_chat_model if set, else fall back to ocr_model."""
         return self.vision_chat_model if self.vision_chat_model else self.ocr_model
 
-    def ensure_dirs(self) -> None:
-        self.chroma_dir.mkdir(parents=True, exist_ok=True)
-        self.processed_dir.mkdir(parents=True, exist_ok=True)
-        (self.processed_dir / "pages").mkdir(parents=True, exist_ok=True)
-        (self.processed_dir / "ocr_md").mkdir(parents=True, exist_ok=True)
-        self.image_cache_dir.mkdir(parents=True, exist_ok=True)
-
 
 settings = Settings()
+subjects = load_subjects(settings.subjects_json_path)

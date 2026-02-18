@@ -4,16 +4,15 @@ from pathlib import Path
 
 import streamlit as st
 
-from src.config import settings
+from src.config import settings, subjects, SubjectConfig
 from src.openai_client import OpenAIClients
-from src.ocr_book import ocr_pdf_to_markdown
 from src.rag_store import RagStore
 from src.agent import TutorAgent
 from src.rendering import render_rich
 
 
 # ── Page config ──────────────────────────────────────────────────────────
-st.set_page_config(page_title="TutorAI POC — Biology (6th Sci)", layout="wide")
+st.set_page_config(page_title="TutorAI POC — Multi-Subject", layout="wide")
 
 # ── RTL CSS injection ────────────────────────────────────────────────────
 st.markdown(
@@ -54,6 +53,23 @@ code {
     unicode-bidi: embed;
 }
 
+/* LaTeX / KaTeX equations stay LTR */
+.katex,
+.katex-display,
+.stLatex,
+[data-testid="stLatex"] {
+    direction: ltr !important;
+    text-align: center !important;
+    unicode-bidi: embed;
+}
+
+/* Inline KaTeX within markdown text */
+.stMarkdown .katex {
+    direction: ltr !important;
+    unicode-bidi: embed;
+    display: inline-block;
+}
+
 /* Chat input */
 .stChatInput textarea {
     direction: rtl;
@@ -87,85 +103,119 @@ h1, .stTitle {
     direction: rtl;
     text-align: right;
 }
+
+/* Attachment bar pinned just above the fixed chat input */
+.attached-bar {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.5rem;
+    padding: 0.4rem 0;
+    direction: rtl;
+}
+.attached-bar .att-chip {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.35rem;
+    background: rgba(128,128,128,0.15);
+    border: 1px solid rgba(128,128,128,0.25);
+    border-radius: 0.6rem;
+    padding: 0.2rem 0.6rem 0.2rem 0.3rem;
+    font-size: 0.82rem;
+    direction: ltr;
+}
+.attached-bar .att-chip img {
+    height: 36px;
+    width: 36px;
+    object-fit: cover;
+    border-radius: 5px;
+}
 </style>
 """,
     unsafe_allow_html=True,
 )
 
-st.title("TutorAI POC — مدرس احياء (سادس علمي)")
-st.caption("POC: OCR للكتاب المصوّر + RAG + شات باللهجة العراقية مع رفع صور.")
 
-# ── Initialize clients ───────────────────────────────────────────────────
-settings.ensure_dirs()
-clients = OpenAIClients.from_settings(settings)
-rag = RagStore(settings, clients)
-agent = TutorAgent(settings, clients, rag)
+# ── Subject selector helpers ─────────────────────────────────────────────
 
-# ── Session state ────────────────────────────────────────────────────────
-if "messages" not in st.session_state:
-    st.session_state.messages = []  # each: {role, content, images?}
+def _sk(subject_key: str, field: str) -> str:
+    """Build a per-subject session state key."""
+    return f"{subject_key}_{field}"
 
-if "index_ready" not in st.session_state:
-    st.session_state.index_ready = settings.chroma_dir.exists() and any(
-        settings.chroma_dir.iterdir()
+
+def _ensure_subject_state(subj: SubjectConfig) -> None:
+    """Initialize per-subject session state entries if they don't exist."""
+    msg_key = _sk(subj.key, "messages")
+    idx_key = _sk(subj.key, "index_ready")
+    if msg_key not in st.session_state:
+        st.session_state[msg_key] = []
+    if idx_key not in st.session_state:
+        st.session_state[idx_key] = (
+            subj.chroma_dir.exists() and any(subj.chroma_dir.iterdir())
+        )
+
+
+# ── Sidebar: subject selector ───────────────────────────────────────────
+subject_keys = list(subjects.keys())
+
+with st.sidebar:
+    st.header("اختر المادة")
+    selected_key = st.radio(
+        "المدرس",
+        options=subject_keys,
+        format_func=lambda k: f"مدرس {subjects[k].display_name_ar} — {subjects[k].grade_ar}",
+        key="subject_selector",
+        label_visibility="collapsed",
     )
 
-# ── Sidebar ──────────────────────────────────────────────────────────────
+current_subject: SubjectConfig = subjects[selected_key]
+_ensure_subject_state(current_subject)
+
+messages_key = _sk(current_subject.key, "messages")
+index_ready_key = _sk(current_subject.key, "index_ready")
+
+# ── Sidebar: image uploader (always visible) ─────────────────────────────
 with st.sidebar:
-    st.header("إعدادات الـ POC")
-    st.write("**PDF:**", str(settings.raw_pdf_path))
-    st.write("**Processed:**", str(settings.processed_dir))
-    st.write("**Chroma:**", str(settings.chroma_dir))
+    st.divider()
+    uploaded_images = st.file_uploader(
+        "📎 ارفع صور (سؤال / واجب / لقطة من الكتاب)",
+        type=["png", "jpg", "jpeg", "webp"],
+        accept_multiple_files=True,
+        key="chat_images",
+    )
+    if uploaded_images:
+        cols = st.columns(min(len(uploaded_images), 3))
+        for i, uf in enumerate(uploaded_images):
+            with cols[i % 3]:
+                st.image(uf, caption=uf.name, width=70)
+
+# ── Title ────────────────────────────────────────────────────────────────
+st.title(f"TutorAI POC — مدرس {current_subject.display_name_ar} ({current_subject.grade_ar})")
+st.caption("POC: OCR للكتاب المصوّر + RAG هجين + شات باللهجة العراقية مع رفع صور.")
+
+# ── Initialize clients & subject resources ───────────────────────────────
+current_subject.ensure_dirs()
+clients = OpenAIClients.from_settings(settings)
+rag = RagStore(settings, current_subject, clients)
+agent = TutorAgent(settings, current_subject, clients, rag)
+
+# ── Sidebar: settings & setup ────────────────────────────────────────────
+with st.sidebar:
+    st.divider()
+    st.header("POC إعدادات")
+    st.write("**PDF:**", str(current_subject.raw_pdf))
+    st.write("**Processed:**", str(current_subject.processed_dir))
+    st.write("**Chroma:**", str(current_subject.chroma_dir))
     st.write("**Models**")
     st.code(
         f"OCR_MODEL={settings.ocr_model}\n"
         f"CHAT_MODEL={settings.chat_model}\n"
         f"EMBED_MODEL={settings.embed_model}\n"
         f"VISION_CHAT_MODEL={settings.effective_vision_model}\n"
-        f"ENABLE_CHARTS={settings.enable_charts}",
+        f"ENABLE_CHARTS={settings.enable_charts}\n"
+        f"OCR_DPI_SCALE={current_subject.ocr_dpi_scale}",
         language="bash",
     )
 
-    st.divider()
-    st.subheader("خطوات التجهيز (مرة وحدة)")
-    st.warning("OCR عبر LLM مكلف. جرّب أولاً عدد صفحات صغير.")
-
-    col1, col2 = st.columns(2)
-    with col1:
-        start_page = st.number_input("Start page", min_value=1, value=1, step=1)
-    with col2:
-        end_page = st.number_input("End page", min_value=1, value=25, step=1)
-
-    if st.button("1) Run OCR على PDF"):
-        pdf_path = settings.raw_pdf_path
-        if not pdf_path.exists():
-            st.error(f"PDF not found at: {pdf_path}")
-        else:
-            with st.spinner("Running OCR..."):
-                ocr_pdf_to_markdown(
-                    settings,
-                    clients,
-                    pdf_path,
-                    start_page=int(start_page),
-                    end_page=int(end_page),
-                    force=False,
-                )
-            st.success("OCR done. Generated book.md + per-page markdown.")
-
-    if st.button("2) Build/Refresh RAG index"):
-        with st.spinner("Building index..."):
-            rag.build_from_ocr(force_rebuild=True)
-        st.session_state.index_ready = True
-        st.success("Index built.")
-
-
-# ── Image upload (main area, above chat input) ───────────────────────────
-uploaded_images = st.file_uploader(
-    "ارفع صور (سؤال/واجب/لقطة من الكتاب)",
-    type=["png", "jpg", "jpeg", "webp"],
-    accept_multiple_files=True,
-    key="chat_images",
-)
 
 
 # ── Helper: render image thumbnails ──────────────────────────────────────
@@ -180,7 +230,7 @@ def _show_image_thumbs(images: list[tuple[str, bytes]]) -> None:
 
 
 # ── Show chat history ────────────────────────────────────────────────────
-for msg in st.session_state.messages:
+for msg in st.session_state[messages_key]:
     with st.chat_message(msg["role"]):
         if msg["role"] == "assistant":
             render_rich(msg["content"], enable_charts=settings.enable_charts)
@@ -190,11 +240,26 @@ for msg in st.session_state.messages:
             _show_image_thumbs(msg["images"])
 
 
-# ── Chat input ───────────────────────────────────────────────────────────
+# ── Attachment chips (show what's attached above the chat input) ──────────
+if uploaded_images:
+    import base64 as _b64
+    chips_html = '<div class="attached-bar">'
+    for uf in uploaded_images:
+        b64 = _b64.b64encode(uf.getvalue()).decode()
+        chips_html += (
+            f'<span class="att-chip">'
+            f'<img src="data:image/png;base64,{b64}"/>'
+            f'{uf.name}'
+            f'</span>'
+        )
+    chips_html += '</div>'
+    st.markdown(chips_html, unsafe_allow_html=True)
+
+# ── Chat input (Streamlit pins this to the bottom automatically) ─────────
 user_text = st.chat_input("اكتب سؤالك هنا...")
 
 if user_text:
-    if not st.session_state.index_ready:
+    if not st.session_state[index_ready_key]:
         st.error("لازم تبني الـ RAG index أولاً (من السايدبار).")
         st.stop()
 
@@ -208,7 +273,7 @@ if user_text:
             image_thumbs.append((uf.name, raw))
 
     # Add user message to history
-    st.session_state.messages.append(
+    st.session_state[messages_key].append(
         {"role": "user", "content": user_text, "images": image_thumbs}
     )
     with st.chat_message("user"):
@@ -220,7 +285,7 @@ if user_text:
         with st.spinner("أفكر..."):
             ans = agent.answer(
                 user_text,
-                chat_history=st.session_state.messages,
+                chat_history=st.session_state[messages_key],
                 image_list=image_list,
             )
 
@@ -233,7 +298,7 @@ if user_text:
                 for s in ans.sources:
                     page_num = s["page"]
                     page_img = (
-                        settings.processed_dir / "pages" / f"page_{page_num:04d}.png"
+                        current_subject.pages_dir / f"page_{page_num:04d}.png"
                     )
                     col_thumb, col_text = st.columns([1, 3])
                     with col_thumb:
@@ -257,4 +322,4 @@ if user_text:
                     st.markdown(md)
 
     # Save assistant message
-    st.session_state.messages.append({"role": "assistant", "content": ans.text})
+    st.session_state[messages_key].append({"role": "assistant", "content": ans.text})
