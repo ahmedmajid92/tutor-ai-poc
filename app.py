@@ -161,6 +161,10 @@ subject_keys = list(subjects.keys())
 if "confirmed_subject_key" not in st.session_state:
     st.session_state["confirmed_subject_key"] = subject_keys[0]
 
+# Counter used to reset the file uploader widget when switching subjects
+if "uploader_key" not in st.session_state:
+    st.session_state["uploader_key"] = 0
+
 
 @st.dialog("تأكيد تغيير المادة")
 def _confirm_subject_switch(new_key: str) -> None:
@@ -173,6 +177,7 @@ def _confirm_subject_switch(new_key: str) -> None:
         if st.button("تأكيد ✓", type="primary", use_container_width=True):
             st.session_state[_sk(new_key, "messages")] = []  # clear chat for new subject
             st.session_state["confirmed_subject_key"] = new_key
+            st.session_state["uploader_key"] += 1  # force file uploader to reset
             st.rerun()
     with col2:
         if st.button("إلغاء", use_container_width=True):
@@ -211,7 +216,7 @@ with st.sidebar:
         "📎 ارفع صور (سؤال / واجب / لقطة من الكتاب)",
         type=["png", "jpg", "jpeg", "webp"],
         accept_multiple_files=True,
-        key="chat_images",
+        key=f"chat_images_{st.session_state['uploader_key']}",
     )
     if uploaded_images:
         cols = st.columns(min(len(uploaded_images), 3))
