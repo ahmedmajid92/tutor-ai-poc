@@ -1,0 +1,40 @@
+# Secrets — never bake the real API key into the image
+.env
+.env.*
+
+# Python runtime artefacts
+__pycache__/
+*.pyc
+*.pyo
+*.pyd
+*.egg-info/
+.eggs/
+
+# Virtual environments
+.venv/
+venv/
+ENV/
+env/
+
+# Git metadata
+.git/
+.gitignore
+
+# IDE folders
+.idea/
+.vscode/
+
+# Logs and temp files
+*.log
+*.tmp
+*.temp
+*.bak
+
+# OS files
+.DS_Store
+Thumbs.db
+
+# NOTE: data/ is intentionally NOT excluded here.
+# The pre-built knowledge base (ChromaDB indices, BM25 JSON, page PNGs)
+# is committed to the repo and baked into the Docker image so the container
+# starts ready to serve without any OCR or indexing steps.

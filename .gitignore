@@ -1,11 +1,10 @@
-# Environment variables (contains API keys)
+# Environment variables (contains API keys — never commit)
 .env
 .env.local
 .env.*.local
 
-# Data folders (large files, PDFs, processed content)
-data/
-*.pdf
+# Runtime-only cache (auto-generated from student image uploads; empty at deploy time)
+data/processed/*/image_cache/
 
 # Python
 __pycache__/
@@ -59,8 +58,8 @@ env/
 .coverage
 htmlcov/
 
-# Streamlit
-.streamlit/
+# Streamlit — allow config.toml but never commit secrets
+.streamlit/secrets.toml
 
 # ChromaDB (vector database)
 *.duckdb

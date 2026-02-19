@@ -1,0 +1,20 @@
+version: "3.9"
+
+services:
+  tutorai:
+    build: .
+    image: tutorai-poc:latest
+    container_name: tutorai
+    ports:
+      - "8501:8501"
+    # .env is never committed to git — DevOps team creates it from .env.example
+    # and places it in the project root before running docker compose build/up.
+    env_file:
+      - .env
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:8501/_stcore/health"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 15s

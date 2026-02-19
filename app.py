@@ -157,9 +157,33 @@ def _ensure_subject_state(subj: SubjectConfig) -> None:
 # ── Sidebar: subject selector ───────────────────────────────────────────
 subject_keys = list(subjects.keys())
 
+# Track the confirmed (active) subject separately from the radio widget value
+if "confirmed_subject_key" not in st.session_state:
+    st.session_state["confirmed_subject_key"] = subject_keys[0]
+
+
+@st.dialog("تأكيد تغيير المادة")
+def _confirm_subject_switch(new_key: str) -> None:
+    """Modal dialog shown when the user selects a different subject."""
+    new_subj = subjects[new_key]
+    st.write(f"هل تريد الانتقال إلى **مدرس {new_subj.display_name_ar}**؟")
+    st.caption("سيتم مسح المحادثة الحالية وبدء محادثة جديدة.")
+    col1, col2 = st.columns(2)
+    with col1:
+        if st.button("تأكيد ✓", type="primary", use_container_width=True):
+            st.session_state[_sk(new_key, "messages")] = []  # clear chat for new subject
+            st.session_state["confirmed_subject_key"] = new_key
+            st.rerun()
+    with col2:
+        if st.button("إلغاء", use_container_width=True):
+            # Revert the radio widget back to the previously confirmed subject
+            st.session_state["subject_selector"] = st.session_state["confirmed_subject_key"]
+            st.rerun()
+
+
 with st.sidebar:
     st.header("اختر المادة")
-    selected_key = st.radio(
+    st.radio(
         "المدرس",
         options=subject_keys,
         format_func=lambda k: f"مدرس {subjects[k].display_name_ar} — {subjects[k].grade_ar}",
@@ -167,7 +191,14 @@ with st.sidebar:
         label_visibility="collapsed",
     )
 
-current_subject: SubjectConfig = subjects[selected_key]
+# Detect a subject change — show the confirmation dialog instead of switching immediately
+_selected_key = st.session_state.get("subject_selector", subject_keys[0])
+_confirmed_key = st.session_state.get("confirmed_subject_key", subject_keys[0])
+if _selected_key != _confirmed_key:
+    _confirm_subject_switch(_selected_key)
+
+# Always derive the active subject from the confirmed key, not the raw radio value
+current_subject: SubjectConfig = subjects[_confirmed_key]
 _ensure_subject_state(current_subject)
 
 messages_key = _sk(current_subject.key, "messages")
@@ -190,7 +221,7 @@ with st.sidebar:
 
 # ── Title ────────────────────────────────────────────────────────────────
 st.title(f"TutorAI POC — مدرس {current_subject.display_name_ar} ({current_subject.grade_ar})")
-st.caption("POC: OCR للكتاب المصوّر + RAG هجين + شات باللهجة العراقية مع رفع صور.")
+st.caption("POC: OCR + RAG + Agent capabilities in a multi-subject TutorAI app")
 
 # ── Initialize clients & subject resources ───────────────────────────────
 current_subject.ensure_dirs()
