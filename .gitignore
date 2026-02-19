@@ -76,3 +76,6 @@ Thumbs.db
 *.tmp
 *.temp
 *.bak
+
+# Claude Code — local dev tool config (never commit)
+.claude/
