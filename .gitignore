@@ -1,3 +1,6 @@
+# Project documentation (internal)
+Details.md
+
 # Environment variables (contains API keys — never commit)
 .env
 .env.local
