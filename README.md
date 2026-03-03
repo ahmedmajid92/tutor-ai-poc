@@ -25,22 +25,38 @@ Adding more subjects requires only a new entry in `subjects.json` and the corres
      │ TutorAgent │                 │  render_rich │
      │ (agent.py) │                 │(rendering.py)│
      └─────┬──────┘                 └─────────────┘
-           │                           │
-     ┌─────▼──────────────────┐        │  Markdown + LaTeX
-     │  Hybrid RAG Search     │        │  + chartjson
-     │  (rag_store.py)        │        │
-     │  ┌────────┐ ┌────────┐ │
-     │  │ Chroma │ │  BM25  │ │
-     │  │ Vector │ │Keyword │ │
-     │  └────────┘ └────────┘ │
-     │  Reciprocal Rank Fusion│
+           │
+     ┌─────▼──────────────────────────────────────┐
+     │  4-Stage RAG Pipeline (rag_store.py)        │
+     │                                             │
+     │  1. Query Expansion (query_expansion.py)    │
+     │     Rule-based + LLM morphological variants │
+     │                                             │
+     │  2. Hybrid Retrieval                        │
+     │     ┌────────┐ ┌────────┐                   │
+     │     │ Chroma │ │  BM25  │                   │
+     │     │ Vector │ │Keyword │                   │
+     │     └────────┘ └────────┘                   │
+     │     Per-query RRF Fusion                    │
+     │                                             │
+     │  3. LLM Reranker (reranker.py)              │
+     │     Reorders candidates by relevance        │
+     │                                             │
+     │  4. Cross-page Neighbor Expansion           │
+     │     Includes adjacent chunks for context    │
+     └────────────────────────────────────────────┘
+           │
+     ┌─────▼──────────────────┐
+     │  Self-Check Verifier    │
+     │  (self_check.py)        │
+     │  Validates answer       │
+     │  against retrieved ctx  │
      └────────────────────────┘
            │
      ┌─────▼──────────────────┐
-     │  OCR Pipeline           │
-     │  (ocr_book.py)          │
-     │  PDF → PNG → LLM Vision │
-     │  → Markdown per page    │
+     │  Arabic NLP Utilities   │
+     │  (arabic_utils.py)      │
+     │  Normalize + Tokenize   │
      └────────────────────────┘
            │
      ┌─────▼──────────────────┐
@@ -91,9 +107,9 @@ The indexing pipeline (`src/rag_store.py`) creates two complementary search indi
 
 #### B) BM25 Keyword Index (rank-bm25)
 
-1. **Tokenization**: Each chunk is tokenized using whitespace splitting (sufficient for Arabic in a POC context).
+1. **Arabic Tokenization**: Each chunk is tokenized using the Arabic-aware tokenizer (`src/arabic_utils.py`) which normalizes text (removes diacritics, normalizes alef/yaa/taa-marbuta variants, converts Eastern Arabic-Indic digits) before extracting tokens via regex.
 
-2. **Index Building**: A BM25Okapi index is built over all tokenized chunks.
+2. **Index Building**: A BM25Okapi index is built over all tokenized chunks. A version number tracks the tokenizer — when the tokenizer changes, the index is automatically flagged for rebuild.
 
 3. **Persistence**: The tokenized corpus is saved as JSON at `data/index/bm25_<subject>.json` so it doesn't need to rebuild on every app restart.
 
@@ -107,44 +123,78 @@ At search time, both indices are queried and their results are merged using **Re
 score(doc) = w_vector / (k + rank_vector) + w_bm25 / (k + rank_bm25)
 ```
 
-- `w_vector = 0.6` (configurable via `HYBRID_VECTOR_WEIGHT`)
-- `w_bm25 = 0.4`
+- `w_vector = 0.7` (configurable via `HYBRID_VECTOR_WEIGHT`)
+- `w_bm25 = 0.3`
 - `k = 60` (RRF smoothing constant)
-- Each retriever fetches `3 * top_k` candidates for better fusion quality
-- Results are de-duplicated by document ID and the top `top_k` (default: 6) are returned
+- Each retriever fetches `4 * top_k` candidates for better fusion quality
+- RRF scores are computed **per-query-variant** (not on a concatenated list), so documents found by multiple query variants accumulate proper rank contributions
+- Results are de-duplicated by document ID and the top candidates are passed to the reranker
 
 **Why hybrid?** Vector search excels at semantic similarity (paraphrased questions, synonyms) while BM25 excels at exact term matching (specific equation symbols, technical terms, proper nouns). The combination provides more robust retrieval, especially for Physics where exact symbols like `C`, `Q`, `ΔV` matter.
 
-### Step 3: Chat — Interactive Q&A with the Tutor Agent
+### Step 3: Advanced Retrieval Pipeline
+
+Beyond basic hybrid search, the system includes a 4-stage retrieval pipeline:
+
+#### Stage 1: Multi-Query Expansion (`src/query_expansion.py`)
+
+Each student question is expanded into multiple search variants:
+
+- **Rule-based** (zero extra cost): Arabic normalization + stripping common Iraqi question words (شنو, شلون, ليش, etc.) to create keyword-focused variants.
+- **LLM-based** (optional, enabled by `ENABLE_MULTI_QUERY`): An LLM generates 2–4 morphological variants of the query. This is critical for Arabic where clitic prefixes (لـ, بـ, الـ) cause BM25 token mismatch — e.g., `للسويداء` won't match `السويداء` without expansion. Results are cached by SHA1 hash to avoid repeated API calls.
+
+#### Stage 2: Batched Retrieval
+
+All query variants are embedded in a **single batched API call** (instead of N sequential calls), then each embedding is used for Chroma vector search. BM25 searches run in-memory with negligible cost. Results from all variants feed into the per-query RRF fusion.
+
+#### Stage 3: LLM Reranker (`src/reranker.py`)
+
+When enabled (`ENABLE_LLM_RERANK`), the top `RERANK_TOP_N` (default: 24) candidates from RRF fusion are sent to an LLM that reorders them by semantic relevance to the original question. This catches cases where RRF scores don't perfectly reflect relevance. Results are cached by query + document IDs.
+
+#### Stage 4: Cross-Page Neighbor Expansion
+
+Each selected chunk is expanded to include its adjacent chunks (chunk ± 1) for richer context. **This works across page boundaries** — if chunk 0 of page 114 is selected, the system also retrieves the last chunk of page 113, ensuring continuous textbook content isn't split by page breaks.
+
+### Step 4: Chat — Interactive Q&A with the Tutor Agent
 
 The TutorAgent (`src/agent.py`) orchestrates the full question-answering pipeline:
 
-1. **Image Processing**: If the student uploads images (photos of homework, textbook pages, equations), each image is:
+1. **Greeting Detection**: Simple greetings (سلام, هلو, hello, etc.) are detected and handled without RAG retrieval — the tutor responds naturally like a teacher instead of dumping academic content.
+
+2. **Image Processing**: If the student uploads images (photos of homework, textbook pages, equations), each image is:
    - Checked against a SHA1-keyed disk cache to avoid re-processing
    - OCR'd using the shared `USER_IMAGE_PROMPT_AR` prompt
    - The extracted Markdown is used for both RAG retrieval and the final prompt
 
-2. **Query Building**: The user's text question is combined with any extracted image text to form a comprehensive query for RAG retrieval.
+3. **Multi-Question Splitting**: When an uploaded image contains multiple numbered questions (e.g., س1, س2, ..., س6), the system:
+   - Splits them into individual questions
+   - Searches RAG **in parallel** for each question using `ThreadPoolExecutor`
+   - Merges and deduplicates results, ensuring every question gets dedicated retrieval coverage
+   - Automatically increases context size and output token limits for multi-question responses
 
-3. **RAG Retrieval**: The hybrid search returns the most relevant textbook chunks with page numbers and relevance scores.
+4. **RAG Retrieval**: The 4-stage hybrid search pipeline returns the most relevant textbook chunks with page numbers and relevance scores.
 
-4. **Context Assembly**: Retrieved chunks are formatted with page headers (`--- [صفحة X] ---`) and capped at `MAX_CONTEXT_CHARS` (default: 12,000 characters).
+5. **Multimodal Page Image RAG** (optional): When enabled, the system attaches actual page PNG images from the retrieved pages to the LLM prompt, giving the model visual context alongside the text chunks.
 
-5. **Prompt Construction**: The agent builds a message sequence:
+6. **Context Assembly**: Retrieved chunks are formatted with page headers (`--- [صفحة X] ---`) and capped at `MAX_CONTEXT_CHARS` (default: 12,000 characters; auto-increased to 18,000 for multi-question inputs).
+
+7. **Prompt Construction**: The agent builds a message sequence:
    - **Developer message**: Subject-specific tutor prompt (Iraqi Arabic, step-by-step, page citations mandatory)
    - **Chat history**: Last 6 messages for conversational context
    - **User message**: Book excerpts + student question + extracted image text
 
-6. **Model Routing**:
+8. **Model Routing**:
    - **With images**: Uses the vision chat model for multimodal understanding
    - **Text only**: Uses the standard chat model (default: `o3-mini`)
 
-7. **Post-Processing**: The response is cleaned through a pipeline:
-   - Normalize whitespace
-   - Convert HTML tags to Markdown (`<em>` to `*...*`, etc.)
-   - Normalize LaTeX delimiters (`\(...\)` to `$...$`, `\[...\]` to `$$...$$`)
+9. **Self-Check Verification** (optional): When enabled (`ENABLE_SELF_CHECK`), the generated answer is verified against the retrieved context by an LLM. If unsupported claims are detected, the answer is revised with feedback before being shown to the student.
 
-### Step 4: Rendering — Rich Display in the UI
+10. **Post-Processing**: The response is cleaned through a pipeline:
+    - Normalize whitespace
+    - Convert HTML tags to Markdown (`<em>` to `*...*`, etc.)
+    - Normalize LaTeX delimiters (`\(...\)` to `$...$`, `\[...\]` to `$$...$$`)
+
+### Step 5: Rendering — Rich Display in the UI
 
 The rendering module (`src/rendering.py`) handles the display of tutor responses:
 
@@ -190,6 +240,16 @@ source .venv/bin/activate
 
 # Install dependencies
 pip install -r requirements.txt
+```
+
+### Option C: Docker
+
+```bash
+# Build the image
+docker build -t tutorai-poc .
+
+# Run (pass your API key)
+docker run -p 8501:8501 -e OPENAI_API_KEY=sk-your-key tutorai-poc
 ```
 
 ### Configure Environment Variables
@@ -295,6 +355,8 @@ The UI provides:
 
 ### Environment Variables (`.env`)
 
+#### Core Settings
+
 | Variable | Default | Description |
 |----------|---------|-------------|
 | `OPENAI_API_KEY` | *(required)* | OpenAI API key |
@@ -303,11 +365,27 @@ The UI provides:
 | `EMBED_MODEL` | `text-embedding-3-small` | Embedding model for vector search |
 | `VISION_CHAT_MODEL` | *(empty)* | Vision model for image-attached queries (falls back to `OCR_MODEL`) |
 | `OCR_IMAGE_DETAIL` | `high` | Image detail level for OCR (`low`, `high`, `auto`) |
-| `TOP_K` | `6` | Number of RAG results to retrieve per query |
-| `MAX_CONTEXT_CHARS` | `12000` | Maximum characters of book context in the prompt |
-| `HYBRID_VECTOR_WEIGHT` | `0.6` | Weight for vector search in RRF fusion (BM25 gets `1 - this`) |
 | `SUBJECTS_JSON` | `subjects.json` | Path to the subject registry file |
 | `ENABLE_CHARTS` | `true` | Enable chartjson rendering in responses |
+
+#### Retrieval Tuning
+
+| Variable | Default | Description |
+|----------|---------|-------------|
+| `TOP_K` | `6` | Number of RAG results to retrieve per query |
+| `MAX_CONTEXT_CHARS` | `12000` | Maximum characters of book context in the prompt |
+| `HYBRID_VECTOR_WEIGHT` | `0.7` | Weight for vector search in RRF fusion (BM25 gets `1 - this`) |
+| `RERANK_TOP_N` | `24` | Number of RRF candidates passed to the LLM reranker |
+
+#### Feature Flags
+
+| Variable | Default | Description |
+|----------|---------|-------------|
+| `ENABLE_MULTI_QUERY` | `true` | Enable multi-query expansion (rule-based + LLM morphological variants) |
+| `ENABLE_LLM_RERANK` | `true` | Enable LLM-based reranking of search results |
+| `ENABLE_SELF_CHECK` | `true` | Verify answers against context and retry if unsupported claims detected |
+| `ENABLE_PAGE_IMAGE_RAG` | `false` | Attach book page PNGs to the LLM prompt for visual context (expensive) |
+| `MAX_RAG_IMAGES` | `3` | Maximum page images to attach when multimodal RAG is enabled |
 
 ### Subject Registry (`subjects.json`)
 
@@ -345,6 +423,7 @@ tutorai_poc/
 ├── subjects.json                 # Subject registry (Biology, Physics)
 ├── requirements.txt              # pip dependencies
 ├── environment.yml               # Conda environment specification
+├── Dockerfile                    # Docker container definition
 ├── app.py                        # Streamlit web UI
 │
 ├── src/
@@ -353,7 +432,11 @@ tutorai_poc/
 │   ├── prompts.py                # Arabic system prompts (OCR + tutor per subject)
 │   ├── openai_client.py          # OpenAI Responses API wrapper
 │   ├── ocr_book.py               # PDF → PNG → Markdown OCR pipeline
-│   ├── rag_store.py              # Hybrid RAG (Chroma vector + BM25 keyword)
+│   ├── rag_store.py              # Hybrid RAG (Chroma vector + BM25 keyword + RRF)
+│   ├── arabic_utils.py           # Arabic text normalization and tokenization
+│   ├── query_expansion.py        # Multi-query expansion (rule-based + LLM)
+│   ├── reranker.py               # LLM-based passage reranking with caching
+│   ├── self_check.py             # Answer verification against retrieved context
 │   ├── agent.py                  # TutorAgent orchestrator
 │   ├── rendering.py              # Streamlit rich rendering (LaTeX + charts)
 │   └── utils.py                  # Utility functions (caching, chunking, cleanup)
@@ -372,6 +455,8 @@ tutorai_poc/
     │   │   ├── pages/            # Rendered PNG images per page
     │   │   ├── ocr_md/           # Extracted Markdown per page
     │   │   ├── image_cache/      # SHA1-keyed cache for student image OCR
+    │   │   ├── query_cache/      # Cached LLM query expansion results
+    │   │   ├── rerank_cache/     # Cached LLM reranker results
     │   │   ├── book.md           # Combined book Markdown
     │   │   └── manifest.json     # Processing metadata
     │   └── physics_6_sci/
@@ -412,15 +497,18 @@ After setup, verify the system works with these tests:
 
 1. Ask: **"شنو الميتوكوندريا؟"** — Should define mitochondria and cite the page where it appears
 2. Ask: **"قارن بين الخلية النباتية والحيوانية"** — Should produce a comparison table with page citations
+3. Ask: **"عدد المجموعة الكروسومية للسويداء"** — Should answer 3n (ثلاثية) and cite pages 113–114
 
 ### Physics
 
 1. Ask: **"شنو معنى المتسعة؟"** — Should define capacitance and cite the relevant page
 2. Ask: **"اكتبلي قانون السعة C"** — Should output LaTeX like `$$C = \frac{Q}{\Delta V}$$` with page citation
 3. Upload an image with a physics problem — Should OCR the image, solve step-by-step with the relevant law, show units, and cite book pages
+4. Upload a page with multiple questions — Should answer all questions with correct retrieval for each
 
 ### General
 
+- Say **"سلام"** or **"هلو"** — Should respond with a brief teacher-like greeting, not academic content
 - Switch between subjects — Chat histories should be separate
 - Upload multiple images — All should be processed and shown as attachments
 
@@ -436,6 +524,8 @@ Configure in `.env`:
 | Tutor chat | `CHAT_MODEL` | `o3-mini` | Reasoning model for step-by-step explanations |
 | Embeddings | `EMBED_MODEL` | `text-embedding-3-small` | Cost-effective for Arabic text |
 | Vision chat | `VISION_CHAT_MODEL` | *(empty)* | Falls back to `OCR_MODEL`; set separately if you want a different model for image-attached queries |
+| Query expansion | — | `gpt-5-mini` | Hardcoded; generates morphological query variants |
+| Reranker | — | `gpt-5-mini` | Hardcoded; reorders candidate passages by relevance |
 
 ---
 
@@ -445,3 +535,5 @@ Configure in `.env`:
 - OCR via LLM vision models **costs API credits**. Start with small page ranges to verify quality.
 - The BM25 keyword index is optional — if the JSON file doesn't exist, search gracefully falls back to vector-only mode.
 - All prompts and tutor responses are in **Iraqi Arabic dialect** with formal terms in parentheses when needed.
+- LLM query expansion and reranker results are **cached to disk** — repeated queries incur zero additional API cost.
+- The Arabic tokenizer handles orthographic normalization (diacritics, alef variants, taa-marbuta, Eastern Arabic digits) to improve keyword matching.

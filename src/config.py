@@ -120,9 +120,9 @@ class Settings:
 
     # Models
     ocr_model: str = _env("OCR_MODEL", "gpt-5.2")
-    chat_model: str = _env("CHAT_MODEL", "o3-mini")
-    embed_model: str = _env("EMBED_MODEL", "text-embedding-3-small")
-    vision_chat_model: str = _env("VISION_CHAT_MODEL", "")
+    chat_model: str = _env("CHAT_MODEL", "o3")
+    embed_model: str = _env("EMBED_MODEL", "text-embedding-3-large")
+    vision_chat_model: str = _env("VISION_CHAT_MODEL", "o3")
 
     # OCR
     ocr_image_detail: str = _env("OCR_IMAGE_DETAIL", "high")  # low|high|auto
@@ -130,13 +130,23 @@ class Settings:
     # RAG
     top_k: int = _env_int("TOP_K", 6)
     max_context_chars: int = _env_int("MAX_CONTEXT_CHARS", 12000)
-    hybrid_vector_weight: float = _env_float("HYBRID_VECTOR_WEIGHT", 0.6)
+    hybrid_vector_weight: float = _env_float("HYBRID_VECTOR_WEIGHT", 0.7)
 
     # Subject registry
     subjects_json_path: Path = Path(_env("SUBJECTS_JSON", "subjects.json"))
 
     # Features
     enable_charts: bool = _env_bool("ENABLE_CHARTS", True)
+
+    # Retrieval feature flags
+    enable_multi_query: bool = _env_bool("ENABLE_MULTI_QUERY", True)
+    enable_llm_rerank: bool = _env_bool("ENABLE_LLM_RERANK", False)
+    enable_page_image_rag: bool = _env_bool("ENABLE_PAGE_IMAGE_RAG", False)
+    enable_self_check: bool = _env_bool("ENABLE_SELF_CHECK", False)
+
+    # Retrieval tuning
+    rerank_top_n: int = _env_int("RERANK_TOP_N", 24)
+    max_rag_images: int = _env_int("MAX_RAG_IMAGES", 3)
 
     @property
     def effective_vision_model(self) -> str:

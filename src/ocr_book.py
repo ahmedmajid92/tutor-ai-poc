@@ -13,6 +13,10 @@ from .openai_client import OpenAIClients
 from .prompts import get_prompt
 from .utils import ensure_dir, normalize_whitespace, sha1_bytes
 
+# PyMuPDF renders at 72 DPI by default; we scale from a 200 DPI base.
+PYMUPDF_BASE_DPI = 72
+RENDER_BASE_DPI = 200
+
 
 @dataclass
 class OCRResult:
@@ -23,9 +27,15 @@ class OCRResult:
 
 
 def render_pdf_pages(pdf_path: Path, *, dpi_scale: float = 2.0) -> Iterator[tuple[int, bytes]]:
-    """Yield (1-based page_number, png_bytes) rendered from a PDF."""
+    """Yield (1-based page_number, png_bytes) rendered from a PDF.
+
+    *dpi_scale* is a multiplier on ``RENDER_BASE_DPI`` (200).
+    Effective DPI = 200 × dpi_scale  (e.g. 2.0 → 400, 3.0 → 600).
+    """
+    effective_dpi = RENDER_BASE_DPI * dpi_scale
+    zoom = effective_dpi / PYMUPDF_BASE_DPI
     doc = fitz.open(pdf_path)
-    matrix = fitz.Matrix(dpi_scale, dpi_scale)
+    matrix = fitz.Matrix(zoom, zoom)
     for i, page in enumerate(doc):
         pix = page.get_pixmap(matrix=matrix, alpha=False)
         png_bytes = pix.tobytes("png")
@@ -110,6 +120,8 @@ def ocr_pdf_to_markdown(
     # Manifest
     manifest = {
         "pdf": str(pdf_path),
+        "effective_dpi": RENDER_BASE_DPI * subject.ocr_dpi_scale,
+        "ocr_dpi_scale": subject.ocr_dpi_scale,
         "start_page": start_page,
         "end_page": end_page,
         "pages": [

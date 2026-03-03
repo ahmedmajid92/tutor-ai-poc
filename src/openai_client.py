@@ -9,9 +9,9 @@ from .utils import image_bytes_to_data_url
 
 
 def _is_reasoning_model(model: str) -> bool:
-    """Check if model is a reasoning model (o1/o3 series) that doesn't support temperature."""
+    """Check if model is a reasoning model that doesn't support temperature."""
     model_lower = model.lower()
-    return any(prefix in model_lower for prefix in ["o1", "o3"])
+    return any(prefix in model_lower for prefix in ["o1", "o3", "gpt-5-mini"])
 
 
 @dataclass

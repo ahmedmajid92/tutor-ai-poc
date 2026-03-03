@@ -1,5 +1,7 @@
 {
   "pdf": "data\\raw\\physics_6_sci.pdf",
+  "effective_dpi": 600.0,
+  "ocr_dpi_scale": 3.0,
   "start_page": 1,
   "end_page": 284,
   "pages": [

@@ -1,5 +1,7 @@
 {
   "pdf": "data\\raw\\biology_6_sci.pdf",
+  "effective_dpi": 400.0,
+  "ocr_dpi_scale": 2.0,
   "start_page": 1,
   "end_page": 228,
   "pages": [
